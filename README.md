@@ -2,7 +2,7 @@
 
 A highly scalable, production-ready distributed URL shortener built with FastAPI, Redis, Nginx, and Docker. This project demonstrates advanced distributed system concepts including lock-free ID generation, read-through caching, and horizontal scaling.
 
-## 🚀 Key Features
+## Key Features
 
 - **Distributed ID Generation**: Implements a Twitter Snowflake algorithm (64-bit integers) to generate collision-free IDs across multiple server instances without relying on database auto-increment locks.
 - **Base62 Encoding**: Compresses the 64-bit Snowflake ID into a highly compact, URL-safe string.
@@ -12,7 +12,7 @@ A highly scalable, production-ready distributed URL shortener built with FastAPI
 
 ---
 
-## 🏗️ High-Level Design (HLD)
+## High-Level Design (HLD)
 
 The architecture is designed to handle massive read traffic while ensuring write scalability and zero single-points-of-failure in ID generation.
 
@@ -34,7 +34,7 @@ graph TD
 
 ---
 
-## 🔄 Execution Workflows
+## Execution Workflows
 
 ### 1. Shortening a URL (`POST /shorten`)
 When a user submits a long URL to be shortened, the system generates a unique ID, encodes it, and proactively caches it.
@@ -83,7 +83,7 @@ sequenceDiagram
 
 ---
 
-## 🛠️ Prerequisites & Installation
+## Prerequisites & Installation
 
 1. Make sure you have **Docker** and **Docker Compose** installed.
 2. Clone this repository.
@@ -95,7 +95,7 @@ sequenceDiagram
 
 *Note: Environment variables are safely managed. A `.env.example` is provided if you wish to override the default configuration (e.g., connecting to Upstash Cloud Redis).*
 
-## 📈 Load Testing
+## Load Testing
 
 This project includes a Locust script to benchmark the system under a realistic `90% Read / 10% Write` load.
 
