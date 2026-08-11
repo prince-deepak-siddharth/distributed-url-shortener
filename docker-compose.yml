@@ -1,10 +1,19 @@
 version: "3.9"
 
 services:
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - nginx
+    networks:
+      - app-network
+
   web1:
-    build: .
+    build: ./backend
     environment:
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - MACHINE_ID=1
     depends_on:
       - redis
@@ -12,9 +21,9 @@ services:
       - app-network
 
   web2:
-    build: .
+    build: ./backend
     environment:
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - MACHINE_ID=2
     depends_on:
       - redis
@@ -22,9 +31,9 @@ services:
       - app-network
 
   web3:
-    build: .
+    build: ./backend
     environment:
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - MACHINE_ID=3
     depends_on:
       - redis
@@ -43,7 +52,7 @@ services:
     ports:
       - "8000:80"
     volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./backend/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - web1
       - web2
