@@ -24,17 +24,4 @@ The application entrypoint is defined in `app/main.py`, which is launched via Uv
 7. **`shortener.py`**: If found in DB, calls `cache.set(alias, url)` to populate the cache.
 8. **`endpoints.py`**: Receives the original URL and returns a HTTP 307 Redirect. (If None, throws 404).
 
-## AI Generation Log
-- Created `/requirements.txt` for dependencies.
-- Created `/docker-compose.yml` defining the Nginx, Redis, and FastAPI replica infrastructure.
-- Created `/nginx.conf` for round-robin load balancing.
-- Created `/Dockerfile` for containerization.
-- Created `/locustfile.py` to benchmark 90% reads / 10% writes.
-- Created `app/core/config.py` for settings management.
-- Created `app/core/id_generator.py` implementing the Twitter Snowflake ID algorithm.
-- Created `app/schemas/url.py` for Pydantic validation.
-- Created `app/db/cache.py` to interface with Redis.
-- Created `app/db/repository.py` to simulate a sharded NoSQL database.
-- Created `app/services/shortener.py` incorporating the Base62 encoding and business logic.
-- Created `app/api/endpoints.py` maintaining a lightweight routing layer.
-- Created `app/main.py` assembling the application.
+

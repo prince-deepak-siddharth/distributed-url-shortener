@@ -105,4 +105,11 @@ This project includes a Locust script to benchmark the system under a realistic 
    uvx locust -f locustfile.py --host=http://localhost:8000
    ```
 3. Open `http://localhost:8089` in your browser.
-4. Set the number of users (e.g., `200`) and watch the cluster handle the traffic with 0% failure rates and <10ms median response times!
+
+**Performance Results:**
+- **Number of users (peak concurrency):** 1000
+- **Ramp up (users started/sec):** 20
+
+![Locust Statistics](photo/statitics.png)
+
+Under these massive stress-test conditions, the cluster effortlessly handles the distributed traffic with **0% failure rates** and incredibly low median response times, showcasing the true power of the Redis Read-Through cache and Nginx load balancer!
