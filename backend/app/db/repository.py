@@ -1,22 +1,71 @@
-import hashlib
+from datetime import datetime, timezone
 
-class ShardedNoSQLMock:
-    def __init__(self, num_shards: int = 16):
-        self.num_shards = num_shards
-        # In-memory dictionaries acting as shards
-        self.shards = [{} for _ in range(num_shards)]
+from pymongo import MongoClient, DESCENDING, UpdateOne
+from app.core.config import settings
 
-    def _get_shard_index(self, key: str) -> int:
-        # Hash the alias to determine shard
-        hash_val = int(hashlib.md5(key.encode()).hexdigest(), 16)
-        return hash_val % self.num_shards
 
-    def get(self, key: str) -> str | None:
-        shard_idx = self._get_shard_index(key)
-        return self.shards[shard_idx].get(key)
+class MongoRepository:
+    def __init__(self):
+        self.client = MongoClient(settings.mongodb_uri, serverSelectionTimeoutMS=5000)
+        database = self.client[settings.mongodb_database]
+        self.urls = database.urls
+        self.users = database.users
 
-    def set(self, key: str, value: str) -> None:
-        shard_idx = self._get_shard_index(key)
-        self.shards[shard_idx][key] = value
+    def initialize(self):
+        self.client.admin.command("ping")
+        self.urls.create_index([("user_id", 1), ("created_at", DESCENDING)])
+        # Older records counted every redirect in views; preserve that total.
+        self.urls.update_many(
+            {"views": {"$exists": True}},
+            [{"$set": {"clicks": "$views"}}, {"$unset": "views"}],
+        )
 
-db = ShardedNoSQLMock()
+    def save_user(self, user):
+        self.users.update_one(
+            {"_id": user["sub"]},
+            {"$set": {"email": user.get("email"), "name": user.get("name"),
+                      "picture": user.get("picture")}}, upsert=True,
+        )
+
+    def get_user(self, user_id):
+        return self.users.find_one({"_id": user_id})
+
+    def create(self, alias, original_url, user_id):
+        document = {"_id": alias, "original_url": original_url, "user_id": user_id,
+                    "created_at": datetime.now(timezone.utc), "clicks": 0,
+                    "redis_clicks_flushed": 0}
+        self.urls.insert_one(document)
+        return document
+
+    def get(self, alias):
+        return self.urls.find_one({"_id": alias})
+
+    def list_for_user(self, user_id):
+        return list(self.urls.find({"user_id": user_id}).sort("created_at", DESCENDING))
+
+    def get_for_user(self, alias, user_id):
+        return self.urls.find_one({"_id": alias, "user_id": user_id})
+
+    def flush_clicks(self, counts):
+        if not counts:
+            return
+        operations = []
+        for alias, current in counts.items():
+            previous = {"$ifNull": ["$redis_clicks_flushed", 0]}
+            delta = {"$max": [0, {"$subtract": [current, previous]}]}
+            operations.append(UpdateOne(
+                {"_id": alias},
+                [{"$set": {
+                    "clicks": {"$add": ["$clicks", delta]},
+                    "redis_clicks_flushed": {"$max": [current, previous]},
+                }}],
+            ))
+        # Repeating a batch after a crash is safe: each document stores its
+        # highest applied Redis count, and only the new difference is added.
+        self.urls.bulk_write(operations, ordered=False)
+
+    def delete_for_user(self, alias, user_id):
+        return self.urls.delete_one({"_id": alias, "user_id": user_id}).deleted_count
+
+
+db = MongoRepository()

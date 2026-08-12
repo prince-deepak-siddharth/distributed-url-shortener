@@ -1,59 +1,60 @@
+import random
+import time
+
 from app.core.id_generator import SnowflakeGenerator
 from app.core.config import settings
 from app.db.cache import cache
 from app.db.repository import db
+from pymongo.errors import DuplicateKeyError
 
-# Base62 alphabet
 ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 BASE = len(ALPHABET)
-
-# Initialize ID Generator
+MAX_ID_ATTEMPTS = 5
 id_gen = SnowflakeGenerator(datacenter_id=settings.datacenter_id, machine_id=settings.machine_id)
 
+
+class ShortCodeCollisionError(Exception):
+    """No unique short code could be saved after bounded retries."""
+
+
 def encode_base62(num: int) -> str:
-    """Encode an integer to a Base62 string."""
     if num == 0:
         return ALPHABET[0]
-    
-    encoding = ""
-    while num > 0:
-        num, rem = divmod(num, BASE)
-        encoding = ALPHABET[rem] + encoding
-    return encoding
+    result = ""
+    while num:
+        num, remainder = divmod(num, BASE)
+        result = ALPHABET[remainder] + result
+    return result
 
-def create_short_url(original_url: str) -> str:
-    """
-    Generate a short alias and store the mapping in DB and Cache.
-    """
-    # 1. Generate unique 64-bit ID
-    unique_id = id_gen.generate()
-    
-    # 2. Encode to Base62
-    alias = encode_base62(unique_id)
-    
-    # 3. Save to database shard
-    db.set(alias, original_url)
-    
-    # 4. Proactively save to cache
-    cache.set(alias, original_url)
-    
-    return alias
 
-def get_original_url(alias: str) -> str | None:
-    """
-    Retrieve original URL by alias with read-through caching.
-    """
-    # 1. Check Redis Cache
-    cached_url = cache.get(alias)
-    if cached_url:
-        return cached_url
-    
-    # 2. On Cache Miss, fetch from database shard
-    db_url = db.get(alias)
-    
-    if db_url:
-        # 3. Populate cache
-        cache.set(alias, db_url)
-        return db_url
-        
+def create_short_url(original_url: str, user_id: str):
+    for attempt in range(MAX_ID_ATTEMPTS):
+        alias = encode_base62(id_gen.generate())
+        try:
+            document = db.create(alias, original_url, user_id)
+        except DuplicateKeyError:
+            if attempt < MAX_ID_ATTEMPTS - 1:
+                time.sleep(random.uniform(0.001, 0.005))
+            continue
+        cache.set(alias, original_url)
+        return document
+    raise ShortCodeCollisionError("Could not generate a unique short code")
+
+
+def get_original_url(alias: str):
+    cached = cache.get_and_count(alias)
+    if cached == "__deleted__":
+        return None
+    if cached:
+        return cached
+    document = db.get(alias)
+    if document and cache.set(alias, document["original_url"]):
+        cached = cache.get_and_count(alias)
+        return None if cached == "__deleted__" else cached
     return None
+
+
+def delete_short_url(alias: str, user_id: str):
+    if not db.get_for_user(alias, user_id):
+        return False
+    return cache.queue_delete(alias, user_id)
