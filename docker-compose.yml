@@ -1,8 +1,9 @@
-version: "3.9"
-
 services:
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE: ${VITE_API_BASE:-http://localhost:8000}
     ports:
       - "3000:80"
     depends_on:
@@ -14,9 +15,21 @@ services:
     build: ./backend
     environment:
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - MONGODB_URI=${MONGODB_URI:-mongodb://mongo:27017}
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-url_shortener}
+      - SESSION_SECRET=${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-http://localhost:8000/auth/google/callback}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
+      - BASE_URL=${BASE_URL:-http://localhost:8000/}
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
       - MACHINE_ID=1
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
     networks:
       - app-network
 
@@ -24,9 +37,21 @@ services:
     build: ./backend
     environment:
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - MONGODB_URI=${MONGODB_URI:-mongodb://mongo:27017}
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-url_shortener}
+      - SESSION_SECRET=${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-http://localhost:8000/auth/google/callback}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
+      - BASE_URL=${BASE_URL:-http://localhost:8000/}
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
       - MACHINE_ID=2
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
     networks:
       - app-network
 
@@ -34,16 +59,64 @@ services:
     build: ./backend
     environment:
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - MONGODB_URI=${MONGODB_URI:-mongodb://mongo:27017}
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-url_shortener}
+      - SESSION_SECRET=${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-http://localhost:8000/auth/google/callback}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
+      - BASE_URL=${BASE_URL:-http://localhost:8000/}
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
       - MACHINE_ID=3
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  worker:
+    build: ./backend
+    command: ["python", "-m", "app.workers.background"]
+    restart: unless-stopped
+    environment:
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - MONGODB_URI=${MONGODB_URI:-mongodb://mongo:27017}
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-url_shortener}
+    depends_on:
+      redis:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
     networks:
       - app-network
 
   redis:
     image: "redis:alpine"
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     ports:
       - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - app-network
+
+  mongo:
+    image: mongo:7
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - mongo-data:/data/db
     networks:
       - app-network
 
@@ -63,3 +136,7 @@ services:
 networks:
   app-network:
     driver: bridge
+
+volumes:
+  mongo-data:
+  redis-data:
