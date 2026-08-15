@@ -1,27 +1,8 @@
-# Execution Flow
+# Request flow
 
-## 1. Entrypoint
-The application entrypoint is defined in `app/main.py`, which is launched via Uvicorn in the Docker container. It includes the routing layer `app/api/endpoints.py`.
-
-## 2. Shorten URL Lifecycle (`POST /shorten`)
-1. **Client** sends `POST /shorten` with `original_url`.
-2. **`endpoints.py`**: Router receives request, validates with Pydantic (`URLCreate`), and calls `shortener.create_short_url()`.
-3. **`shortener.py`**: Calls `id_gen.generate()` to get a 64-bit Snowflake ID.
-4. **`id_generator.py`**: Generates a lock-safe ID using current timestamp and configured machine/datacenter IDs.
-5. **`shortener.py`**: Encodes the 64-bit ID to a Base62 string using `encode_base62()`.
-6. **`shortener.py`**: Calls `db.set(alias, original_url)` to persist the mapping.
-7. **`repository.py`**: Hashes the alias to find the appropriate shard and saves it.
-8. **`shortener.py`**: Calls `cache.set(alias, original_url)` to proactively update Redis.
-9. **`endpoints.py`**: Returns the constructed `short_url` to the client.
-
-## 3. Redirect URL Lifecycle (`GET /{alias}`)
-1. **Client** navigates to the short URL alias.
-2. **`endpoints.py`**: Router receives request and calls `shortener.get_original_url(alias)`.
-3. **`shortener.py`**: Attempts `cache.get(alias)`.
-4. **`cache.py`**: Checks Redis. If a hit occurs, returns immediately.
-5. **`shortener.py`**: On cache miss, attempts `db.get(alias)`.
-6. **`repository.py`**: Hashes the alias, finds the shard, and fetches the URL.
-7. **`shortener.py`**: If found in DB, calls `cache.set(alias, url)` to populate the cache.
-8. **`endpoints.py`**: Receives the original URL and returns a HTTP 307 Redirect. (If None, throws 404).
-
-
+1. The user signs in with Google OAuth. The API verifies the OpenID Connect response, upserts a user keyed by Google's `sub`, and sets a signed session cookie.
+2. `POST /shorten` requires that session. A replica generates a Snowflake ID, Base62 encodes it, inserts a MongoDB `urls` document with the code as `_id`, and caches the destination in Redis.
+3. `GET /{code}` checks Redis for a deletion tombstone and an active destination. On a cache miss, it reads MongoDB and repopulates Redis only if no tombstone exists. A Redis script increments the click counter atomically with the cached read.
+4. The background worker batches Redis click counters into MongoDB. Each document stores the highest applied Redis count, so a retried batch cannot count clicks twice.
+5. `GET /api/links` lists the signed-in user's active documents and adds unflushed Redis counts to MongoDB counts. The dashboard sums clicks across current links.
+6. `DELETE /api/links/{code}` checks ownership and atomically queues a Redis Stream job, writes a permanent Redis tombstone, and removes the cached destination. The worker later deletes the MongoDB document and acknowledges the job. Later redirect attempts return 404 from Redis without querying MongoDB.
