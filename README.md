@@ -135,7 +135,7 @@ Its account total is the sum for **current, non-deleted links**. Deleting a link
 
 ### 1. Google sign-in
 
-The browser starts at `GET /auth/google`. Google sends the browser back to `GET /auth/google/callback`. Authlib validates the OAuth response and OpenID Connect user information. The API requires a verified email, upserts the user by Google's `sub`, and sets a signed, HTTP-only session cookie containing the user ID. All API replicas verify that cookie with the same `SESSION_SECRET`.
+The browser starts at `GET /auth/google`. Google sends it back to `GET /auth/google/callback`. Authlib validates the OAuth response and OpenID Connect user information. The API requires a verified email and upserts the user by Google's `sub`. It then creates a one-time code in Redis, valid for 60 seconds, and redirects the browser to the frontend with that code in the URL fragment. The frontend removes the fragment immediately and exchanges the code at `POST /auth/exchange` for an opaque Redis-backed bearer token, valid for seven days. It keeps the token in tab-scoped `sessionStorage` and sends it with protected API calls. Logout removes the Redis session. Redis stores only SHA-256 hashes of codes and tokens as key names. The signed cookie remains in use for Authlib's OAuth state and same-site API clients; cross-site dashboard calls use the bearer token.
 
 ### 2. Create a short link
 
@@ -277,14 +277,15 @@ For a public deployment, set `BASE_URL`, `FRONTEND_URL`, `VITE_API_BASE`, and `G
 
 ## HTTP API
 
-Routes other than public redirects and the Google sign-in flow use the signed session cookie.
+Protected routes accept either the signed session cookie or a Redis-backed bearer token. Public redirects need neither.
 
 | Method and route | Access | Behavior |
 | --- | --- | --- |
 | `GET /auth/google` | Public | Start Google sign-in. |
-| `GET /auth/google/callback` | OAuth callback | Verify Google response, save user, set session, redirect to frontend. |
+| `GET /auth/google/callback` | OAuth callback | Verify Google response, save user, create one-time login code, redirect to frontend. |
+| `POST /auth/exchange` | One-time code | Consume login code and return a bearer token. |
 | `GET /auth/me` | Signed in | Return current user profile. |
-| `POST /auth/logout` | Any session | Clear session cookie. |
+| `POST /auth/logout` | Any session | Revoke bearer token and clear session cookie. |
 | `POST /shorten` | Signed in | Create a link from `{"original_url":"https://example.com"}`. Returns `200` with `short_url` and `original_url`. |
 | `GET /api/links` | Signed in | List active links owned by the user, including `alias`, `short_url`, `original_url`, `created_at`, and current `clicks`. |
 | `GET /api/links/{code}` | Owner | Return one owned link and its analytics. |
@@ -311,7 +312,7 @@ pip install -r backend/requirements.txt
 PYTHONPATH=backend python -m unittest discover -s backend/tests -v
 ```
 
-The backend tests cover collision retries, retry exhaustion, and non-duplicate database errors. The frontend has build and lint checks. For load testing, `backend/locustfile.py` uses a 90% redirect / 10% create task mix. It requires `LOCUST_SESSION_COOKIE` from a signed-in test account; run it against a test environment because it creates real links and click counts.
+The backend tests cover collision retries, retry exhaustion, non-duplicate database errors, one-time login exchange, bearer authentication, and logout revocation. The frontend has build and lint checks. For load testing, `backend/locustfile.py` uses a 90% redirect / 10% create task mix. It requires `LOCUST_SESSION_COOKIE` from a signed-in test account; run it against a test environment because it creates real links and click counts.
 
 ## Troubleshooting
 
@@ -319,9 +320,9 @@ The backend tests cover collision retries, retry exhaustion, and non-duplicate d
 | --- | --- |
 | Google shows `redirect_uri_mismatch` | Register the exact `GOOGLE_REDIRECT_URI` in the Google OAuth web client. The local callback is `http://localhost:8000/auth/google/callback`. |
 | Sign-in returns `503` | Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then recreate the API containers. |
-| Protected API returns `401` | Sign in again. For a public deployment, verify the frontend/API origins, CORS setting, HTTPS cookie setting, and same-site cookie behavior. |
+| Protected API returns `401` | Sign in again. For a public deployment, verify `FRONTEND_URL` exactly matches the frontend origin, `VITE_API_BASE` points to the API, Redis is shared by API instances, and the browser sends an `Authorization: Bearer` header. |
 | API replicas do not start because MongoDB cannot be reached | Check `MONGODB_URI`, database credentials, Atlas network access, and `docker compose logs web1`. |
-| Redirects fail because Redis cannot be reached | Check `REDIS_URL` and TLS scheme (`rediss://` for TLS). The Redis service must support Lua scripts and Streams. |
+| Redirects fail because Redis cannot be reached | Check `REDIS_URL` and TLS scheme (`rediss://` for TLS). The Redis service must support Lua scripts, Streams, and `GETDEL` (Redis 6.2 or newer). |
 | API returns `502` after rebuilding backend containers | Restart Nginx with `docker compose restart nginx` so it resolves the new backend container addresses. |
 | A deleted short code returns `404` | This is expected: the Redis tombstone blocks redirects immediately. |
 | Click totals stop persisting or MongoDB documents remain after deletion | Check that the `worker` service is running and inspect `docker compose logs worker`. |

@@ -1,10 +1,18 @@
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
+from app.core.auth import create_login_code, exchange_login_code, user_id_from_request, revoke_request_session
 from app.core.config import settings
 from app.db.repository import db
 
 router = APIRouter(prefix="/auth")
+
+
+class ExchangeRequest(BaseModel):
+    code: str
+
+
 oauth = OAuth()
 if settings.google_client_id and settings.google_client_secret:
     oauth.register(
@@ -32,13 +40,20 @@ async def callback(request: Request):
         raise HTTPException(status_code=401, detail="Google account could not be verified")
     db.save_user(user)
     request.session.clear()
-    request.session["user_id"] = user["sub"]
-    return RedirectResponse(settings.frontend_url)
+    code = create_login_code(user["sub"])
+    return RedirectResponse(f"{settings.frontend_url.rstrip('/')}/#login_code={code}")
+
+
+@router.post("/exchange")
+def exchange(payload: ExchangeRequest):
+    if not payload.code or len(payload.code) > 256:
+        raise HTTPException(status_code=400, detail="Invalid sign-in code")
+    return {"access_token": exchange_login_code(payload.code), "token_type": "bearer"}
 
 
 @router.get("/me")
 def me(request: Request):
-    user_id = request.session.get("user_id")
+    user_id = user_id_from_request(request)
     user = db.get_user(user_id) if user_id else None
     if not user:
         raise HTTPException(status_code=401, detail="Sign in with Google first")
@@ -48,4 +63,4 @@ def me(request: Request):
 
 @router.post("/logout", status_code=204)
 def logout(request: Request):
-    request.session.clear()
+    revoke_request_session(request)

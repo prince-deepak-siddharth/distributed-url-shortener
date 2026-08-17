@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import {
   AlertCircle, ArrowRight, CalendarDays, Check, CheckCircle2, Copy,
@@ -8,7 +8,19 @@ import {
 import './index.css';
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000';
+const TOKEN_KEY = 'nano_url_session';
 const api = axios.create({ baseURL: API_BASE, withCredentials: true });
+api.interceptors.request.use((config) => {
+  const token = sessionStorage.getItem(TOKEN_KEY);
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+function takeLoginCode() {
+  const code = new URLSearchParams(window.location.hash.slice(1)).get('login_code');
+  if (code) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  return code;
+}
 
 function errorMessage(error, fallback) {
   const detail = error?.response?.data?.detail;
@@ -28,6 +40,7 @@ function formatDate(value) {
 }
 
 function App() {
+  const authStarted = useRef(false);
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [links, setLinks] = useState([]);
@@ -47,12 +60,25 @@ function App() {
   }, []);
 
   useEffect(() => {
-    api.get('/auth/me').then(({ data }) => {
+    if (authStarted.current) return;
+    authStarted.current = true;
+    const code = takeLoginCode();
+    const signIn = code
+      ? api.post('/auth/exchange', { code }).then(({ data }) => {
+        sessionStorage.setItem(TOKEN_KEY, data.access_token);
+      })
+      : Promise.resolve();
+    signIn.then(() => api.get('/auth/me')).then(({ data }) => {
       setUser(data);
-      return loadLinks();
+      return loadLinks().catch(() => {
+        setNotice({ type: 'error', message: 'Signed in, but we could not load your links. Please refresh the page.' });
+      });
     }).catch((error) => {
+      if (code) sessionStorage.removeItem(TOKEN_KEY);
       if (error.response?.status !== 401) {
-        setNotice({ type: 'error', message: 'We could not load your links. Please refresh the page.' });
+        setNotice({ type: 'error', message: 'We could not complete sign-in or load your links. Please try again.' });
+      } else if (code) {
+        setNotice({ type: 'error', message: 'Sign-in expired. Please try again.' });
       }
     }).finally(() => setAuthLoading(false));
   }, [loadLinks]);
@@ -150,6 +176,7 @@ function App() {
   const handleLogout = async () => {
     try {
       await api.post('/auth/logout');
+      sessionStorage.removeItem(TOKEN_KEY);
       setUser(null);
       setLinks([]);
       setShortUrl('');

@@ -3,6 +3,7 @@ from fastapi.responses import RedirectResponse
 from app.schemas.url import URLCreate, URLResponse, LinkResponse
 from app.services import shortener
 from app.core.config import settings
+from app.core.auth import user_id_from_request
 from app.db.cache import cache
 from app.db.repository import db
 
@@ -10,7 +11,7 @@ router = APIRouter()
 
 
 def current_user(request: Request):
-    user_id = request.session.get("user_id")
+    user_id = user_id_from_request(request)
     if not user_id:
         raise HTTPException(status_code=401, detail="Sign in with Google first")
     user = db.get_user(user_id)
